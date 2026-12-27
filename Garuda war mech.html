@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Garuda war mech</title>
+<meta name="claude:search" content="A detailed 3D walking war mech with a rail cannon, rotary gun, missile pods and unfolding radiator wings. Drag to rotate, zoom, walk, fire and open the wings. Built with Three.js.">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;700&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#1a1d20;color:#eee;font-family:"Chakra Petch",system-ui,sans-serif}
+canvas{display:block;touch-action:none}
+h1{position:fixed;top:0;left:0;margin:0;padding:calc(14px + env(safe-area-inset-top,0px)) 18px;font-size:26px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:12px 8px calc(12px + env(safe-area-inset-bottom,0px))}
+button{font:400 14px "Chakra Petch",sans-serif;color:#eee;background:#2a2f34;border:1px solid #5a626b;border-radius:6px;padding:10px 16px}
+button[aria-pressed=true]{background:#e0a526;color:#111}
+</style></head><body>
+<h1>Garuda</h1><nav></nav>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE,V=(x,y,z)=>new T.Vector3(x,y,z),col=h=>new T.Color(h).convertSRGBToLinear(),PI=Math.PI;
+const R=new T.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));
+R.outputEncoding=T.sRGBEncoding;R.toneMapping=T.ACESFilmicToneMapping;R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;
+document.body.prepend(R.domElement);
+const scene=new T.Scene();scene.background=col('#1a1d20');scene.fog=new T.Fog(scene.background,22,50);
+const env=new T.Scene();env.background=col('#30343a');
+[[12,5,0,9,0,3.5],[10,2,0,3,9,2],[2,8,9,3,1,2.5],[2,8,-9,4,-3,1.5],[12,1.5,0,4,-9,3]].forEach(([w,h,x,y,z,i])=>{const m=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({color:new T.Color(i,i,i),side:2}));m.position.set(x,y,z);m.lookAt(0,0,0);env.add(m)});
+scene.environment=new T.PMREMGenerator(R).fromScene(env,.02).texture;
+const sun=new T.DirectionalLight(0xfff0dd,2);sun.position.set(5,10,6);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.bias=-.0004;sun.shadow.normalBias=.02;Object.assign(sun.shadow.camera,{left:-6,right:6,top:7,bottom:-4,far:30});scene.add(sun);
+const rim=new T.DirectionalLight(0x6fa8ff,1.2);rim.position.set(-6,5,-7);scene.add(rim);
+
+// weathered paint: panel seams, chips, scratches, grime
+function wear(){const c=document.createElement('canvas');c.width=c.height=1024;const g=c.getContext('2d'),r=Math.random;
+g.fillStyle='#d8d8d8';g.fillRect(0,0,1024,1024);
+for(let i=0;i<260;i++){g.fillStyle=`rgba(${r()<.7?'40,30,20':'255,255,255'},${r()*.09})`;g.beginPath();g.arc(r()*1024,r()*1024,8+r()*60,0,7);g.fill()}
+g.strokeStyle='#555';g.lineWidth=4;for(let i=0;i<38;i++){const x=r()*1024,y=r()*1024;g.strokeRect(x,y,80+r()*220,60+r()*160);g.fillStyle='#444';g.beginPath();g.arc(x+12,y+12,5,0,7);g.fill()}
+for(let i=0;i<900;i++){g.strokeStyle=r()<.6?'rgba(255,255,255,.55)':'rgba(30,20,10,.5)';g.lineWidth=r()*1.8;const x=r()*1024,y=r()*1024;g.beginPath();g.moveTo(x,y);g.lineTo(x+r()*26-13,y+r()*10);g.stroke()}
+const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(.7,.7);t.anisotropy=8;return t}
+const W=wear();
+const mat=(h,m,r,o={})=>new T.MeshStandardMaterial(Object.assign({color:col(h),metalness:m,roughness:r},o));
+const armor=mat('#55614f',.65,.55,{map:W,roughnessMap:W,bumpMap:W,bumpScale:.012});
+const gold=mat('#c58a1c',.85,.45,{map:W,bumpMap:W,bumpScale:.01});
+const steel=mat('#43484f',.9,.45,{map:W});
+const chrome=mat('#dde2e8',1,.15),dark=mat('#141517',.5,.65);
+const glass=mat('#06121a',1,.04,{envMapIntensity:1.8});
+const eye=mat('#300',0,.4,{emissive:col('#ff3a14'),emissiveIntensity:3});
+const core=mat('#012',0,.4,{emissive:col('#27c8ff'),emissiveIntensity:2.5});
+
+function add(g,m,p,x=0,y=0,z=0){const o=new T.Mesh(g,m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;p.add(o);return o}
+function group(p,x=0,y=0,z=0){const g=new T.Group();g.position.set(x,y,z);p.add(g);return g}
+// bevelled armour: side outline [z,y], width w, taper narrows the top
+function plate(p,pts,w,m,x=0,y=0,z=0,taper=0,b=.045){
+const s=new T.Shape(pts.map(a=>new T.Vector2(...a)));
+const g=new T.ExtrudeGeometry(s,{depth:w-2*b,bevelThickness:b,bevelSize:b,bevelOffset:-b,bevelSegments:2});
+g.translate(0,0,-(w-2*b)/2);g.rotateY(-PI/2);
+if(taper){const a=g.attributes.position,ys=pts.map(q=>q[1]),lo=Math.min(...ys),hi=Math.max(...ys);for(let i=0;i<a.count;i++)a.setX(i,a.getX(i)*(1-taper*(a.getY(i)-lo)/(hi-lo)));g.computeVertexNormals()}
+return add(g,m,p,x,y,z)}
+const cyl=(p,r,l,m,x,y,z,axis='x',n=32)=>{const o=add(new T.CylinderGeometry(r,r,l,n),m,p,x,y,z);if(axis=='x')o.rotation.z=PI/2;if(axis=='z')o.rotation.x=PI/2;return o};
+function bolts(p,list){for(const[x,y,z]of list)cyl(p,.028,.04,chrome,x,y,z,'x',6)}
+function joint(p,r,w){cyl(p,r,w,steel,0,0,0);for(const s of[1,-1]){cyl(p,r*.7,.06,gold,s*(w/2+.02),0,0);cyl(p,r*.3,.1,chrome,s*(w/2+.04),0,0,'x',8);for(let i=0;i<8;i++){const a=i*PI/4;bolts(p,[[s*(w/2+.06),Math.cos(a)*r*.52,Math.sin(a)*r*.52]])}}}
+const hose=(p,pts,r=.035)=>add(new T.TubeGeometry(new T.CatmullRomCurve3(pts.map(a=>V(...a))),40,r,10),dark,p);
+const pistons=[],mech=group(scene);
+function piston(a,pa,b,pb,r=.065){pistons.push({a,pa:V(...pa),b,pb:V(...pb),o:add(new T.CylinderGeometry(r,r,1,20),steel,mech),i:add(new T.CylinderGeometry(r*.55,r*.55,1,20),chrome,mech)})}
+const up=V(0,1,0);
+function updatePistons(){for(const q of pistons){const A=mech.worldToLocal(q.a.localToWorld(q.pa.clone())),B=mech.worldToLocal(q.b.localToWorld(q.pb.clone())),d=B.clone().sub(A),l=d.length();d.normalize();
+for(const[m,f,len]of[[q.o,.3,.6],[q.i,.68,.64]]){m.position.copy(A).addScaledVector(d,l*f);m.scale.y=l*len;m.quaternion.setFromUnitVectors(up,d)}}}
+
+const pelvis=group(mech,0,3,0);
+plate(pelvis,[[-.55,-.25],[.45,-.3],[.65,.05],[.4,.3],[-.5,.3],[-.7,0]],1,armor);
+plate(pelvis,[[.45,-.55],[.72,-.5],[.8,.1],[.55,.15]],.45,gold,0,0,0,.2);
+cyl(pelvis,.42,.3,steel,0,.42,0,'y');cyl(pelvis,.22,1.9,steel,0,0,0);
+
+const legs=[1,-1].map(s=>{
+const bone=(parent,z,y,build)=>{const g=group(parent);g.rotation.x=Math.atan2(-z,-y);build(g,Math.hypot(z,y))};
+const hip=group(pelvis,s*.98,0,0);joint(hip,.33,.34);
+const knee=group(hip,0,-1.1,.8),ankle=group(knee,0,-1.25,-1.3),foot=group(ankle,0,-.5,.5);
+bone(hip,.8,-1.1,(g,L)=>{plate(g,[[-.24,.05],[.26,.1],[.46,-.45],[.24,-L],[-.2,-L+.1],[-.34,-.5]],.5,armor,s*.04);plate(g,[[.2,-.1],[.55,-.45],[.34,-1.05],[.22,-.9]],.36,gold,s*.1);plate(g,[[-.14,-.3],[.14,-.3],[.08,-1],[-.12,-.95]],.08,dark,s*.31);bolts(g,[[s*.36,-.35,.05],[s*.36,-.9,0]])});
+joint(knee,.27,.46);plate(knee,[[.18,-.3],[.48,-.12],[.44,.34],[.2,.42]],.42,armor,0,0,0,.35);
+bone(knee,-1.3,-1.25,(g,L)=>{plate(g,[[-.14,0],[.18,0],[.2,-L],[-.16,-L]],.24,steel);plate(g,[[.1,-.15],[.46,-.45],[.34,-1.35],[.12,-L+.1],[0,-1]],.54,armor,0,0,0,-.3);for(let i=0;i<4;i++)plate(g,[[.36,0],[.46,.01],[.45,.07],[.35,.06]],.3,dark,0,-.65-i*.14,0,0,.01);hose(g,[[s*.2,-.1,-.2],[s*.26,-.8,-.36],[s*.14,-L,-.16]])});
+joint(ankle,.2,.4);
+bone(ankle,.5,-.5,(g,L)=>plate(g,[[-.16,0],[.16,0],[.18,-L],[-.18,-L]],.3,armor));
+joint(foot,.15,.44);plate(foot,[[-.3,-.15],[.34,-.15],[.2,.12],[-.18,.14]],.5,steel);
+for(const[x,z,a]of[[-.22,.25,-.3],[.22,.25,.3],[0,-.25,PI]]){const t=group(foot,x,0,z*.6);t.rotation.y=a;plate(t,[[0,-.15],[.72,-.15],[.68,-.05],[.35,.07],[0,.08]],.24,armor,0,0,0,.3);plate(t,[[.66,-.15],[.92,-.15],[.68,-.03]],.14,chrome,0,0,0,0,.015)}
+piston(hip,[s*.2,.1,-.3],knee,[s*.2,-.05,-.25],.085);piston(knee,[s*.18,-.3,-.05],ankle,[s*.18,.2,-.1]);piston(ankle,[s*.2,-.05,-.18],foot,[s*.2,.08,-.22],.05);
+return{s,hip,knee,ankle,foot}});
+
+const torso=group(pelvis,0,.55,0);
+plate(torso,[[-.75,0],[.55,0],[1.15,.45],[1,.75],[.5,1.3],[-.55,1.35],[-.95,.8]],1.5,armor,0,0,0,.22,.08);
+plate(torso,[[.85,.55],[1.2,.52],[.72,1.18],[.5,1.2]],.72,glass,0,.02,.02,.35);
+plate(torso,[[.7,.05],[1.28,.42],[1.05,.45],[.6,.2]],.9,gold);
+plate(torso,[[-.45,1.3],[.35,1.3],[.25,1.55],[-.3,1.55]],.55,steel,0,0,0,.3);
+for(const x of[-.14,0,.14])add(new T.SphereGeometry(.045,20,14),eye,torso,x,1.43,.32);
+for(const s of[1,-1]){cyl(torso,.015,.9,chrome,s*.28,1.9,-.3,'y',8);for(let i=0;i<5;i++)plate(torso,[[-.2,0],[.3,0],[.3,.05],[-.2,.05]],.06,dark,s*.72,.3+i*.11,0,0,.008);
+hose(torso,[[s*.3,.1,.75],[s*.62,-.3,.5],[s*.4,-.55,-.1]],.05)}
+// reactor and radiator wings
+cyl(torso,.46,.3,steel,0,.65,-.95,'z');add(new T.TorusGeometry(.3,.06,16,48),core,torso,0,.65,-1.11);cyl(torso,.14,.34,chrome,0,.65,-.99,'z',10);
+const wings=[];for(const s of[1,-1])for(let i=0;i<3;i++){const g=group(torso,s*.4,.9-i*.22,-1.05-i*.04);const inner=group(g);inner.rotation.y=-s*PI/2;
+plate(inner,[[0,-.09],[1.3-i*.15,-.04],[1.75-i*.2,.12],[.2,.14]],.07,armor,0,0,0,0,.02);plate(inner,[[.25,-.02],[1.25-i*.15,.01],[1.2-i*.15,.04],[.25,.04]],.09,core,0,0,0,0,.01);wings.push({g,s,i})}
+
+const spin=[];
+for(const s of[1,-1]){
+const sh=group(torso,s*1.02,.72,0);joint(sh,.26,.36);
+plate(sh,[[-.55,.12],[.5,.05],[.65,.35],[.3,.68],[-.45,.7]],.62,armor,s*.32,0,0,.3);
+plate(sh,[[-.4,.67],[.28,.65],[.2,.76],[-.3,.77]],.36,gold,s*.27);
+const pod=group(sh,s*.22,1.08,-.2);plate(pod,[[-.45,-.28],[.42,-.28],[.55,.28],[-.4,.3]],.66,steel);
+for(let i=0;i<3;i++)for(let j=0;j<2;j++){const x=-.2+i*.2,y=-.12+j*.23;cyl(pod,.085,.1,dark,x,y,.47,'z',24);add(new T.ConeGeometry(.055,.13,16),gold,pod,x,y,.52).rotation.x=PI/2}
+const arm=group(sh,s*.42,-.1,0);plate(arm,[[-.2,.1],[.22,.1],[.17,-.7],[-.17,-.7]],.28,steel);
+const fore=group(arm,0,-.8,.05);joint(fore,.21,.34);
+plate(fore,[[-.45,-.28],[.8,-.28],[1.02,-.05],[.75,.3],[-.3,.32],[-.55,0]],.5,armor,s*.05);
+plate(fore,[[0,.3],[.6,.29],[.5,.4],[.05,.41]],.34,gold,s*.05);
+piston(sh,[s*.2,0,-.22],fore,[s*.1,.18,-.4]);
+if(s>0){for(const y of[.06,-.2])plate(fore,[[.8,y],[2.5,y],[2.6,y+.05],[2.5,y+.11],[.8,y+.11]],.16,steel,.05,0,0,0,.02);
+for(let i=0;i<7;i++){add(new T.TorusGeometry(.17,.032,12,32),dark,fore,.05,-.04,1.05+i*.2);add(new T.TorusGeometry(.17,.012,8,32),core,fore,.05,-.04,1.11+i*.2)}}
+else{const g=group(fore,-.05,-.03,1.05);for(let i=0;i<6;i++){const a=i*PI/3;cyl(g,.05,1.4,steel,Math.cos(a)*.13,Math.sin(a)*.13,.65,'z',20);cyl(g,.028,.02,dark,Math.cos(a)*.13,Math.sin(a)*.13,1.36,'z')}
+for(const z of[.1,.7,1.25])cyl(g,.2,.09,dark,0,0,z,'z');spin.push(g);hose(fore,[[0,-.2,-.3],[-.3,-.6,0],[-.05,-.2,.8]],.09)}
+}
+const flash=new T.PointLight(0x66ccff,0,8);flash.position.set(1.5,3,3.6);scene.add(flash);
+const ground=add(new T.CircleGeometry(40,64),mat('#3a3d40',.3,.75,{map:W,bumpMap:W,bumpScale:.03}),scene);ground.rotation.x=-PI/2;ground.castShadow=false;
+
+let yaw=.65,pitch=.08,zoom=1,walk=false,open=false,auto=false,fireT=0,phase=0,amp=0,spread=0;
+const el=R.domElement,pts=new Map(),clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+el.onpointerdown=e=>{el.setPointerCapture(e.pointerId);pts.set(e.pointerId,e)};
+el.onpointerup=el.onpointercancel=e=>pts.delete(e.pointerId);
+el.onpointermove=e=>{const o=pts.get(e.pointerId);if(!o)return;
+if(pts.size==1){yaw-=(e.clientX-o.clientX)*.008;pitch=clamp(pitch+(e.clientY-o.clientY)*.005,-.08,1.2)}
+else{const b=[...pts].find(a=>a[0]!=e.pointerId)[1],d=p=>Math.hypot(p.clientX-b.clientX,p.clientY-b.clientY);zoom=clamp(zoom*d(o)/(d(e)||1),.4,1.8)}
+pts.set(e.pointerId,e)};
+el.onwheel=e=>zoom=clamp(zoom*(1+e.deltaY*.001),.4,1.8);
+function btn(label,fn){const b=document.createElement('button');b.textContent=label;document.querySelector('nav').append(b);b.onclick=()=>{const v=fn();if(v!==undefined)b.setAttribute('aria-pressed',v)}}
+btn('Walk',()=>walk=!walk);btn('Wings',()=>open=!open);btn('Fire',()=>{fireT=1.2});btn('Turntable',()=>auto=!auto);
+function size(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+const cam=new T.PerspectiveCamera(34,1,.1,100);addEventListener('resize',size);size();
+let last=0;
+R.setAnimationLoop(t=>{const dt=Math.min(.05,(t-last)/1000),s=t/1000;last=t;
+amp+=((walk?1:0)-amp)*dt*4;spread+=((open?1:0)-spread)*dt*3;phase+=dt*3.6*amp;if(auto)yaw+=dt*.3;
+for(const l of legs){const p=phase+(l.s>0?0:PI),lift=Math.max(0,Math.cos(p))*amp;
+l.hip.rotation.x=-Math.sin(p)*.24*amp-lift*.15;l.knee.rotation.x=lift*.42;l.ankle.rotation.x=-lift*.3;l.foot.rotation.x=-(l.hip.rotation.x+l.knee.rotation.x+l.ankle.rotation.x)}
+pelvis.position.y=3+Math.abs(Math.sin(phase))*.07*amp+Math.sin(s*1.6)*.012;
+torso.rotation.y=Math.sin(s*.5)*.08*(1-amp)+Math.sin(phase)*.06*amp;
+for(const w of wings){w.g.rotation.z=w.s*((.95-w.i*.45)*spread-1.25*(1-spread));w.g.scale.setScalar(.6+.4*spread)}
+fireT=Math.max(0,fireT-dt);for(const g of spin)g.rotation.z+=dt*(fireT?30:.3);
+flash.intensity=fireT&&Math.sin(s*60)>0?5:0;core.emissiveIntensity=2.5+fireT*3;torso.position.z=-flash.intensity*.006;
+mech.updateMatrixWorld(true);updatePistons();
+const d=zoom*Math.max(14,10/cam.aspect);
+cam.position.set(Math.sin(yaw)*Math.cos(pitch)*d,2.8+Math.sin(pitch)*d,Math.cos(yaw)*Math.cos(pitch)*d);cam.lookAt(0,2.7,0);R.render(scene,cam)});
+</script></body></html>

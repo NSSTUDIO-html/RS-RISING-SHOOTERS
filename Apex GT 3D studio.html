@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Apex GT 3D studio</title>
+<meta name="claude:search" content="A 3D sports car in a dark photo studio. Drag to rotate, pinch or scroll to zoom, change paint colour, switch the lights, spin the wheels. A Three.js car viewer or configurator.">
+<link href="https://fonts.googleapis.com/css2?family=Saira:wght@300;600&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#15181d;color:#e8edf2;font-family:Saira,system-ui,sans-serif}
+canvas{display:block;touch-action:none}
+h1{position:fixed;top:0;left:0;margin:0;padding:calc(14px + env(safe-area-inset-top,0px)) 18px;font-size:26px;font-weight:600}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;flex-wrap:wrap;gap:10px;justify-content:center;padding:14px 10px calc(14px + env(safe-area-inset-bottom,0px))}
+button{font:300 14px Saira,sans-serif;color:inherit;background:#252a32;border:1px solid #4a525e;border-radius:22px;padding:9px 16px}
+button[aria-pressed=true]{background:#e8edf2;color:#15181d}
+.c{width:40px;height:40px;padding:0;border-radius:50%}
+.c[aria-pressed=true]{outline:3px solid #e8edf2;outline-offset:2px}
+</style></head><body>
+<h1>Apex GT</h1><nav></nav>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE,V=(x,y,z)=>new T.Vector3(x,y,z),col=h=>new T.Color(h).convertSRGBToLinear();
+const R=new T.WebGLRenderer({antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));R.outputEncoding=T.sRGBEncoding;R.toneMapping=T.ACESFilmicToneMapping;
+document.body.prepend(R.domElement);
+const scene=new T.Scene();scene.background=col('#15181d');
+const cam=new T.PerspectiveCamera(32,1,.1,100);
+// studio softboxes become the reflections
+const env=new T.Scene();env.background=col('#20242b');
+function box(w,h,p,i){const m=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({color:new T.Color(i,i,i),side:2}));m.position.set(...p);m.lookAt(0,0,0);env.add(m)}
+box(13,5,[0,8,0],4);box(14,1.4,[0,2.8,8],3);box(14,1.4,[0,2.8,-8],3);box(2.5,7,[9,3,2],2.5);box(2.5,7,[-9,3,-2],2);box(30,.5,[0,.6,-10],.8);box(30,30,[0,-6,0],.08);
+scene.environment=new T.PMREMGenerator(R).fromScene(env,.008).texture;
+const key=new T.DirectionalLight(0xffffff,1.2);key.position.set(3,6,4);scene.add(key);
+R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;key.castShadow=true;key.shadow.mapSize.set(2048,2048);key.shadow.bias=-.0004;key.shadow.normalBias=.02;
+Object.assign(key.shadow.camera,{left:-3.5,right:3.5,top:3.5,bottom:-3.5});
+function tex(W,H,draw){const c=document.createElement('canvas');c.width=W;c.height=H;draw(c.getContext('2d'));const t=new T.CanvasTexture(c);t.anisotropy=8;return t}
+
+const phys=o=>new T.MeshPhysicalMaterial(Object.assign({side:2},o));
+const paint=phys({color:col('#b50d18'),metalness:.72,roughness:.28,clearcoat:1,clearcoatRoughness:.03});
+const glass=phys({color:col('#05080c'),metalness:.9,roughness:.03,clearcoat:1,envMapIntensity:1.4});
+const black=phys({color:col('#08090a'),roughness:.55});
+const rubber=phys({color:col('#0c0c0d'),roughness:.9});
+const chrome=phys({color:col('#d5d9de'),metalness:1,roughness:.18});
+const red=phys({color:col('#d61a1a'),roughness:.35,clearcoat:1});
+const head=phys({color:col('#dfeaff'),emissive:col('#cfe0ff'),emissiveIntensity:2});
+const tail=phys({color:col('#500004'),emissive:col('#ff101c'),emissiveIntensity:1.6});
+
+function spline(K,x,i){let n=0;while(n<K.length-2&&x>K[n+1][0])n++;
+const a=K[Math.max(n-1,0)],b=K[n],c=K[n+1],d=K[Math.min(n+2,K.length-1)],t=Math.min(1,Math.max(0,(x-b[0])/(c[0]-b[0]))),t2=t*t,t3=t2*t;
+return .5*(2*b[i]+(c[i]-a[i])*t+(2*a[i]-5*b[i]+4*c[i]-d[i])*t2+(3*b[i]-a[i]-3*c[i]+d[i])*t3)}
+// x, bottom, top, half width
+const B=[[-2.3,.42,.86,.70],[-2.15,.30,.98,.86],[-1.8,.22,1.03,.95],[-1.38,.2,1.03,.99],[-.7,.19,.96,.93],[0,.19,.92,.92],[.7,.19,.92,.93],[1.42,.19,.91,.98],[1.9,.2,.76,.93],[2.2,.22,.62,.82],[2.35,.3,.46,.58]];
+function section(x){const b=spline(B,x,1),t=spline(B,x,2),w=spline(B,x,3),h=t-b;
+const c=new T.CatmullRomCurve3([V(0,b),V(w*.55,b),V(w*.93,b+.04),V(w,b+h*.4),V(w*.97,b+h*.74),V(w*.82,t-.01),V(w*.45,t+.015),V(0,t+.02)],false,'centripetal');
+let arch=0;for(const cx of[-1.38,1.42]){const d=x-cx;if(Math.abs(d)<.44)arch=Math.max(arch,.36+Math.sqrt(.1936-d*d))}
+return s=>{const p=c.getPoint(s);if(p.x>w*.6)p.y=Math.max(p.y,arch);
+// sculpting: flared fenders and a scooped side intake
+const side=Math.min(1,Math.max(0,(p.x/w-.7)/.2)),ry=(p.y-b)/h;
+for(const cx of[-1.38,1.42])p.x+=side*.045*Math.exp(-(((x-cx)/.36)**2));
+p.x-=side*.13*Math.exp(-(((x+.72)/.25)**4))*Math.exp(-(((ry-.5)/.17)**2));return p}}
+function loft(xs,fn,N,mat,cap){const P=[],I=[[],[]];const M=2*N+1;
+xs.forEach(x=>{const f=fn(x);for(let j=0;j<M;j++){const p=f(j<=N?j/N:(2*N-j)/N);P.push(x,p.y,j<=N?p.x:-p.x)}});
+for(let i=0;i<xs.length-1;i++)for(let j=0;j<M-1;j++){const a=i*M+j,b=a+M,g=cap&&cap(xs[i],P[a*3+1])?1:0;I[g].push(a,b,a+1,b,b+1,a+1)}
+for(const i of[0,xs.length-1]){const o=i*M;let y=0;for(let j=0;j<M;j++)y+=P[(o+j)*3+1]/M;const c=P.length/3;P.push(xs[i],y,0);for(let j=0;j<M-1;j++)I[0].push(c,o+j,o+j+1)}
+const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(P,3));g.setIndex(I[0].concat(I[1]));
+g.addGroup(0,I[0].length,0);g.addGroup(I[0].length,I[1].length,1);g.computeVertexNormals();return new T.Mesh(g,mat)}
+const range=(a,b,n)=>Array.from({length:n+1},(_,i)=>a+(b-a)*i/n);
+const car=new T.Group();scene.add(car);
+function add(g,m,x,y,z,p=car){const o=new T.Mesh(g,m);o.position.set(x,y,z);p.add(o);return o}
+car.add(loft(range(-2.3,2.35,260),section,48,[paint,paint]));
+const C=[[-1.65,.98,1.01,.60],[-1.1,.95,1.2,.70],[-.5,.9,1.33,.73],[0,.87,1.33,.74],[.5,.85,1.16,.75],[1.02,.84,.9,.73]];
+car.add(loft(range(-1.65,1.02,90),x=>{const b=spline(C,x,1),r=spline(C,x,2),w=spline(C,x,3),h=r-b;
+const c=new T.CatmullRomCurve3([V(w,b),V(w*.93,b+h*.45),V(w*.73,b+h*.86),V(w*.42,r),V(0,r+.012)],false,'centripetal');return s=>c.getPoint(s)},32,[glass,paint],(x,y)=>x>-.75&&x<.05&&y>1.27));
+
+// lines, lamps and seams that follow the body surface
+function line(pts,r,m){for(const s of[1,-1]){const v=pts.map(([x,t])=>{const p=section(x)(t);return V(x,p.y+.004,s*(p.x+.006))});add(new T.TubeGeometry(new T.CatmullRomCurve3(v),40,r,8),m,0,0,0)}}
+line([[1.93,.74],[2.04,.72],[2.14,.68],[2.23,.62]],.026,head);
+line([[-2.27,.68],[-2.29,.8],[-2.3,.97]],.025,tail);
+line([[.68,.82],[.7,.6],[.66,.4],[.55,.18]],.005,black);
+line([[-.55,.82],[-.62,.6],[-.62,.4],[-.5,.18]],.005,black);
+line([[-.45,.62],[-.25,.62]],.014,chrome);
+line([[-.8,.22],[0,.21],[.85,.22]],.035,black);
+line([[-.92,.43],[-.75,.44],[-.55,.43]],.022,black);
+line([[.9,.84],[1.5,.83],[2.1,.82]],.004,black);
+line([[-2,.76],[-1.4,.8],[-.7,.77]],.004,black);
+line([[1.98,.3],[2.14,.34],[2.26,.36]],.045,black);
+add(new T.BoxGeometry(.03,.035,1.15),tail,-2.31,.77,0);
+add(new T.BoxGeometry(.05,.11,.72),black,2.345,.38,0);
+add(new T.BoxGeometry(.35,.05,1.3),black,2.17,.23,0);
+add(new T.BoxGeometry(.3,.14,1.3),black,-2.14,.33,0);
+add(new T.BoxGeometry(.28,.04,1.55),black,-2.13,1.04,0);
+for(const s of[1,-1]){
+const e=add(new T.CylinderGeometry(.075,.075,.14,32,1,true),chrome,-2.3,.33,s*.42);e.rotation.z=Math.PI/2;
+add(new T.BoxGeometry(.07,.04,.2),black,.7,.95,s*.84);
+add(new T.SphereGeometry(.1,32,20),paint,.7,1.0,s*.99).scale.set(.9,.6,1.15);
+}
+const wheels=[];
+const tyre=new T.LatheGeometry([[.255,-.13],[.33,-.15],[.355,-.11],[.362,0],[.355,.11],[.33,.15],[.255,.13]].map(p=>new T.Vector2(...p)),72);
+for(const x of[-1.38,1.42])for(const s of[1,-1]){
+const hub=new T.Group();hub.position.set(x,.362,s*.84);hub.scale.z=s;car.add(hub);
+const w=new T.Group();hub.add(w);wheels.push(w);
+add(tyre,rubber,0,0,0,w).rotation.x=Math.PI/2;
+add(new T.TorusGeometry(.256,.018,16,72),chrome,0,0,.13,w);
+add(new T.CylinderGeometry(.255,.255,.22,48,1,true),black,0,0,0,w).rotation.x=Math.PI/2;
+add(new T.CylinderGeometry(.19,.19,.02,48),chrome,0,0,.01,w).rotation.x=Math.PI/2;
+for(let i=0;i<5;i++)for(const d of[-.13,.13]){const a=i*Math.PI*.4+d,k=add(new T.BoxGeometry(.21,.025,.025),chrome,Math.cos(a)*.155,Math.sin(a)*.155,.115,w);k.rotation.z=a}
+add(new T.CylinderGeometry(.065,.07,.05,24),chrome,0,0,.12,w).rotation.x=Math.PI/2;
+add(new T.TorusGeometry(.16,.032,10,24,1.3),red,0,0,.055,hub).rotation.z=x>0?1.9:0;
+}
+// tread, sidewall ribs and drilled brake discs
+rubber.bumpMap=tex(1024,128,g=>{g.fillStyle='#999';g.fillRect(0,0,1024,128);g.fillStyle='#000';for(const y of[50,63,76])g.fillRect(0,y,1024,4);g.lineWidth=4;g.strokeStyle='#000';for(let x=0;x<1024;x+=18){g.beginPath();g.moveTo(x,38);g.lineTo(x+14,90);g.stroke()}for(const y of[12,20,108,116])g.fillRect(0,y,1024,3)});rubber.bumpScale=.012;
+const disc=phys({color:col('#6d7278'),metalness:1,roughness:.4,map:tex(256,256,g=>{g.fillStyle='#fff';g.fillRect(0,0,256,256);g.fillStyle='#111';for(let i=0;i<36;i++){const a=i*Math.PI/18,r=i%2?78:104;g.beginPath();g.arc(128+Math.cos(a)*r,128+Math.sin(a)*r,6,0,7);g.fill()}g.beginPath();g.arc(128,128,46,0,7);g.fill()})});
+wheels.forEach(w=>{add(new T.CircleGeometry(.215,64),disc,0,0,.04,w);for(let i=0;i<5;i++){const a=i*Math.PI*.4;add(new T.SphereGeometry(.012,12,8),black,Math.cos(a)*.04,Math.sin(a)*.04,.15,w)}});
+car.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=o.material!==rubber}});
+const catcher=add(new T.PlaneGeometry(14,14),new T.ShadowMaterial({opacity:.45}),0,.004,0,scene);catcher.rotation.x=-Math.PI/2;catcher.receiveShadow=true;
+// mirrored copy under a glossy floor, plus soft contact shadow
+const mirror=car.clone();mirror.traverse(o=>o.castShadow=false);mirror.scale.y=-1;scene.add(mirror);
+mirror.traverse(o=>{const i=o.children;if(o.isGroup&&o.parent&&o.parent.isGroup&&o.parent!==mirror&&i.length>5)wheels.push(o)});
+const floor=add(new T.CircleGeometry(30,64),new T.MeshBasicMaterial({color:col('#15181d'),transparent:true,opacity:.86,toneMapped:false}),0,0,0,scene);floor.rotation.x=-Math.PI/2;
+const cv=document.createElement('canvas');cv.width=cv.height=256;const g=cv.getContext('2d'),q=g.createRadialGradient(128,128,20,128,128,128);
+q.addColorStop(0,'rgba(0,0,0,.9)');q.addColorStop(.6,'rgba(0,0,0,.6)');q.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=q;g.fillRect(0,0,256,256);
+add(new T.PlaneGeometry(6,2.8),new T.MeshBasicMaterial({map:new T.CanvasTexture(cv),transparent:true,depthWrite:false}),0,.003,0,scene).rotation.x=-Math.PI/2;
+
+let yaw=.75,pitch=.22,zoom=1,auto=!matchMedia('(prefers-reduced-motion: reduce)').matches,drive=false,pts=new Map();
+const el=R.domElement;
+el.onpointerdown=e=>{el.setPointerCapture(e.pointerId);pts.set(e.pointerId,e);auto=false;spinB.setAttribute('aria-pressed',false)};
+el.onpointerup=el.onpointercancel=e=>pts.delete(e.pointerId);
+el.onpointermove=e=>{const o=pts.get(e.pointerId);if(!o)return;
+if(pts.size==1){yaw-=(e.clientX-o.clientX)*.008;pitch=Math.min(1.3,Math.max(.04,pitch+(e.clientY-o.clientY)*.005))}
+else{const b=[...pts.entries()].find(a=>a[0]!=e.pointerId)[1],d=p=>Math.hypot(p.clientX-b.clientX,p.clientY-b.clientY);zoom=Math.min(1.8,Math.max(.6,zoom*d(o)/(d(e)||1)))}
+pts.set(e.pointerId,e)};
+el.onwheel=e=>zoom=Math.min(1.8,Math.max(.6,zoom*(1+e.deltaY*.001)));
+const nav=document.querySelector('nav');
+function btn(label,fn,cls){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=()=>fn(b);nav.append(b);return b}
+[['Red','#b50d18'],['Blue','#0a3fa8'],['Yellow','#e8a800'],['Silver','#9aa3ad'],['Black','#08090b']].forEach(([n,h],i)=>{const b=btn('',b=>{paint.color.copy(col(h));document.querySelectorAll('.c').forEach(o=>o.setAttribute('aria-pressed',o===b))},'c');b.style.background=h;b.setAttribute('aria-label',n+' paint');b.setAttribute('aria-pressed',!i)});
+const press=(b,v)=>b.setAttribute('aria-pressed',v);
+let lit=true;press(btn('Lights',b=>{lit=!lit;head.emissiveIntensity=lit?2:0;tail.emissiveIntensity=lit?1.6:0;press(b,lit)}),true);
+press(btn('Spin wheels',b=>{drive=!drive;press(b,drive)}),false);
+const spinB=btn('Turntable',b=>{auto=!auto;press(b,auto)});press(spinB,auto);
+function size(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+addEventListener('resize',size);size();
+let last=0;
+R.setAnimationLoop(t=>{const dt=Math.min(.05,(t-last)/1000);last=t;if(auto)yaw+=dt*.25;if(drive)wheels.forEach(w=>w.rotation.z-=dt*9);
+const d=zoom*Math.max(8.5,9.8/cam.aspect);
+cam.position.set(Math.sin(yaw)*Math.cos(pitch)*d,.6+Math.sin(pitch)*d,Math.cos(yaw)*Math.cos(pitch)*d);cam.lookAt(0,.6,0);R.render(scene,cam)});
+</script></body></html>

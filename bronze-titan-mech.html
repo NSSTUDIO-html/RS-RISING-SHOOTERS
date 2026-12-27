@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Bronze Titan Mech</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#171a20;font:600 14px system-ui,sans-serif}
+canvas{display:block;touch-action:none}
+nav{position:fixed;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;justify-content:center;flex-wrap:wrap;gap:8px;padding:0 8px}
+button{background:#232832;color:#e9d7b5;border:1px solid #6d5732;border-radius:6px;padding:9px 10px;font:inherit;font-size:13px}
+button[aria-pressed=true]{background:#c29a55;color:#171a20}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<nav><button id="slam">Ground slam</button><button id="whirl">Spin attack</button><button id="laser">Core laser</button><button id="shield" aria-pressed="false">Shield</button><button id="dance" aria-pressed="false">Dance</button><button id="sleep" aria-pressed="false">Power down</button><button id="jump">Jump</button><button id="fly" aria-pressed="false">Fly</button><button id="shoot" aria-pressed="false">Shoot</button><button id="rocket">Fire missile</button><button id="spin" aria-pressed="false">Spin gun</button><button id="walk" aria-pressed="false">March</button><button id="turn" aria-pressed="true">Auto rotate</button></nav>
+<script type="module">
+let ac, out, noise;
+function init() {
+  if (!ac) {
+    ac = new AudioContext();
+    out = ac.createDynamicsCompressor();
+    out.connect(ac.destination);
+    noise = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+    const d = noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  ac.resume();
+}
+function env(src, vol, t, dur) {
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  src.connect(g).connect(out);
+  src.start(t);
+  src.stop(t + dur);
+}
+// pitch sweep from f1 to f2
+function tone(type, f1, f2, dur, vol = 0.2, delay = 0) {
+  const o = ac.createOscillator(), t = ac.currentTime + delay;
+  o.type = type;
+  o.frequency.setValueAtTime(f1, t);
+  o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+  env(o, vol, t, dur);
+}
+// filtered noise for blasts, steps, gunfire
+function burst(freq, dur, vol = 0.4, delay = 0) {
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter();
+  s.buffer = noise;
+  f.frequency.value = freq;
+  s.connect(f);
+  env({ connect: g => f.connect(g), start: t => s.start(t), stop: t => s.stop(t) },
+      vol, ac.currentTime + delay, dur);
+}
+
+const once = {
+  jump:   [1.75, () => { tone('sawtooth', 80, 300, 0.4, 0.2, 0.3); burst(300, 0.4, 0.7, 1.3); }],
+  slam:   [2,    () => { tone('sawtooth', 60, 250, 0.9, 0.15, 0.3); burst(500, 1, 1, 1.25); tone('sine', 90, 25, 1, 0.8, 1.25); }],
+  whirl:  [1.4,  () => { tone('triangle', 150, 700, 0.7, 0.2); tone('triangle', 700, 150, 0.7, 0.2, 0.7); }],
+  laser:  [2,    () => { tone('sine', 200, 1800, 0.7, 0.2); tone('sawtooth', 220, 180, 1.3, 0.3, 0.7); burst(3000, 1.3, 0.2, 0.7); }],
+  rocket: [1.5,  () => { burst(1500, 1.4, 0.6); tone('sawtooth', 400, 60, 1.2, 0.2); }]
+};
+const loops = {
+  shoot:  [80,   () => burst(2500, 0.07, 0.35)],
+  spin:   [100,  () => tone('square', 240, 260, 0.12, 0.05)],
+  walk:   [785,  () => { burst(250, 0.25, 0.7); tone('sine', 80, 35, 0.25, 0.5); }],
+  dance:  [628,  () => { tone('sine', 150, 40, 0.2, 0.6); tone('square', 440, 660, 0.1, 0.08, 0.3); }],
+  fly:    [150,  () => burst(600, 0.3, 0.3)],
+  shield: [500,  () => { tone('sine', 330, 350, 0.6, 0.12); tone('sine', 495, 515, 0.6, 0.08); }]
+};
+const timers = {}, ready = {};
+
+document.querySelectorAll('nav button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    init();
+    const id = btn.id;
+    tone('square', 900, 600, 0.05, 0.05); // click beep
+
+    if (once[id]) {
+      const [cool, play] = once[id];
+      const flying = document.getElementById('fly').getAttribute('aria-pressed') === 'true';
+      if (ac.currentTime < (ready[id] || 0) || (flying && (id === 'jump' || id === 'slam'))) return;
+      ready[id] = ac.currentTime + cool;
+      play();
+    }
+    if (loops[id]) {
+      clearInterval(timers[id]);
+      if (btn.getAttribute('aria-pressed') === 'true') {
+        const [ms, play] = loops[id];
+        play();
+        timers[id] = setInterval(() => { if (!document.hidden) play(); }, ms);
+      }
+    }
+    if (id === 'sleep') {
+      const off = btn.getAttribute('aria-pressed') === 'true';
+      tone('sawtooth', off ? 400 : 60, off ? 40 : 400, 1.2, 0.2);
+    }
+  });
+});
+</script>
+  
+  <script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+
+const V=(x,y,z)=>new THREE.Vector3(x,y,z), PI=Math.PI;
+const R=new THREE.WebGLRenderer({antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));
+R.setSize(innerWidth,innerHeight);
+R.shadowMap.enabled=true; R.shadowMap.type=THREE.PCFSoftShadowMap;
+R.toneMapping=THREE.ACESFilmicToneMapping; R.toneMappingExposure=1.1;
+document.body.prepend(R.domElement);
+const S=new THREE.Scene();
+S.background=new THREE.Color(0x171a20);
+S.fog=new THREE.Fog(0x171a20,30,60);
+S.environment=new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(),.04).texture;
+const C=new THREE.PerspectiveCamera(35,innerWidth/innerHeight,.1,100);
+const O=new OrbitControls(C,R.domElement);
+O.target.set(0,4.6,0); O.enableDamping=true; O.autoRotate=true; O.autoRotateSpeed=.8;
+function frame(){C.aspect=innerWidth/innerHeight;C.updateProjectionMatrix();}
+frame();
+const dist=Math.max(22,12.5/C.aspect/.63);
+C.position.set(dist*.3,4.6+dist*.17,dist*.94);
+
+// Worn metal: scratches and grime painted on canvases
+function wear(base,n,light){
+  const c=document.createElement('canvas'); c.width=c.height=512;
+  const g=c.getContext('2d'); g.fillStyle=base; g.fillRect(0,0,512,512);
+  for(let i=0;i<260;i++){
+    const x=Math.random()*512,y=Math.random()*512,r=4+Math.random()*40;
+    const q=g.createRadialGradient(x,y,0,x,y,r);
+    q.addColorStop(0,'rgba(20,12,5,.16)'); q.addColorStop(1,'rgba(20,12,5,0)');
+    g.fillStyle=q; g.fillRect(x-r,y-r,r*2,r*2);
+  }
+  g.strokeStyle=light;
+  for(let i=0;i<n;i++){
+    const x=Math.random()*512,y=Math.random()*512;
+    g.lineWidth=Math.random()*1.2; g.beginPath(); g.moveTo(x,y);
+    g.lineTo(x+Math.random()*30-15,y+Math.random()*8-4); g.stroke();
+  }
+  const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.anisotropy=8;
+  return t;
+}
+const rough=wear('#b0b0b0',700,'#555'), bump=wear('#808080',350,'#bbb');
+const col=wear('#e8e2d8',500,'#fff'); col.colorSpace=THREE.SRGBColorSpace;
+const metal=(color,r=.55,m=.95)=>new THREE.MeshStandardMaterial({color,metalness:m,roughness:r,map:col,roughnessMap:rough,bumpMap:bump,bumpScale:.6});
+const bronze=metal(0xb48a4c,.6), dark=metal(0x6a4c27,.65), gun=metal(0x2b2d31,.6),
+      chrome=metal(0xd9dde2,.25,1), white=metal(0xb9bec4,.6,.5), rubber=metal(0x141414,.9,.2);
+const glow=(c,i=3)=>new THREE.MeshStandardMaterial({color:0,emissive:c,emissiveIntensity:i});
+const cyan=glow(0x18e8ff), amber=glow(0xff7a18,2);
+
+function add(p,geo,mat,x=0,y=0,z=0){
+  const m=new THREE.Mesh(geo,mat); m.position.set(x,y,z);
+  m.castShadow=m.receiveShadow=true; p.add(m); return m;
+}
+const group=(p,x=0,y=0,z=0)=>{const g=new THREE.Group();g.position.set(x,y,z);p.add(g);return g;};
+const box=(p,w,h,d,m,x,y,z)=>add(p,new RoundedBoxGeometry(w,h,d,3,Math.min(w,h,d)*.12),m,x,y,z);
+const cyl=(p,a,b,h,m,x,y,z,s=40)=>add(p,new THREE.CylinderGeometry(a,b,h,s),m,x,y,z);
+const tor=(p,r,t,m,x,y,z)=>add(p,new THREE.TorusGeometry(r,t,20,72),m,x,y,z);
+const ball=(p,r,m,x,y,z)=>add(p,new THREE.SphereGeometry(r,48,32),m,x,y,z);
+const boltGeo=new THREE.CylinderGeometry(.055,.065,.06,6);
+const bolt=(p,x,y,z)=>add(p,boltGeo,chrome,x,y,z).rotation.x=PI/2;
+// Armour plate: bevelled shell, raised inset, corner bolts, vent slits
+function plate(p,w,h,d,x,y,z,vents=0){
+  const g=group(p,x,y,z);
+  box(g,w,h,d,bronze);
+  box(g,w*.66,h*.7,.08,dark,0,0,d/2);
+  for(const i of[-1,1])for(const j of[-1,1])bolt(g,i*(w/2-.13),j*(h/2-.13),d/2+.03);
+  for(let i=0;i<vents;i++)box(g,w*.45,.05,.05,rubber,0,-h*.2+i*.13,d/2+.055);
+  return g;
+}
+function band(p,r,y,m=gun){const t=tor(p,r,.05,m,0,y,0);t.rotation.x=PI/2;}
+function cable(p,pts,r=.07){
+  const curve=new THREE.CatmullRomCurve3(pts.map(a=>V(...a)));
+  add(p,new THREE.TubeGeometry(curve,40,r,10),rubber);
+  for(const t of[0,1])ball(p,r*1.6,chrome,...curve.getPoint(t).toArray());
+}
+function piston(p,a,b){
+  const A=V(...a),B=V(...b),d=B.clone().sub(A),L=d.length();
+  const g=group(p); g.position.copy(A).addScaledVector(d,.5);
+  g.quaternion.setFromUnitVectors(V(0,1,0),d.normalize());
+  cyl(g,.11,.11,L*.6,gun,0,-L*.2,0,16); cyl(g,.065,.065,L*.6,chrome,0,L*.2,0,16);
+  for(const y of[-L/2,L/2]){ball(g,.13,dark,0,y,0);}
+}
+
+const mech=group(S), body=group(mech,0,0,0);
+
+// Torso: ring reactor with a glass core
+const ring=group(body,0,5.5,.75);
+tor(ring,1.3,.24,bronze); tor(ring,1.56,.07,dark,0,0,-.15); tor(ring,1.04,.08,chrome,0,0,.08);
+for(let i=0;i<24;i++){const a=i/24*PI*2;bolt(ring,Math.cos(a)*1.3,Math.sin(a)*1.3,.25);}
+ball(ring,.72,metal(0x8a6a39,.3),0,-.15,-.35);
+const glass=ball(ring,1,new THREE.MeshPhysicalMaterial({color:0xaaccdd,metalness:0,roughness:.04,transparent:true,opacity:.18,clearcoat:1,depthWrite:false}),0,0,-.2);
+glass.castShadow=false;
+tor(ring,.45,.035,amber,0,-.1,-.05);
+box(ring,.3,1.15,.2,bronze,0,.85,.25).rotation.z=-.12;
+const lens=group(ring,-.07,.22,.45);
+cyl(lens,.28,.33,.4,gun).rotation.x=PI/2; tor(lens,.22,.05,bronze,0,0,.21);
+ball(lens,.14,glow(0xff3b12,1.6),0,0,.17);
+box(body,2.5,2.7,1.2,gun,0,5.45,-.25);
+box(body,3.5,.5,1.1,bronze,0,7,.15);
+for(const s of[-1,1]){
+  plate(body,.85,1,.9,s*1.72,6.45,.3,2);
+  plate(body,.8,1.9,.8,s*1.75,4.95,.4,4);
+  cyl(body,.3,.3,.6,dark,s*1.72,5.9,.3);
+  cyl(body,.38,.38,.5,gun,s*1.55,7,.15).rotation.z=PI/2;
+  piston(body,[s*1.2,4.3,.5],[s*.45,3.55,.55]);
+  cable(body,[[s*.8,6.8,.6],[s*1.35,6.2,1.15],[s*1.55,5.2,1],[s*.7,4.05,.5]]);
+  cable(body,[[s*.6,6.9,-.7],[s*1.7,6,-1.3],[s*.8,4.5,-.9]],.11);
+}
+// Back reactor and exhausts
+plate(body,2.2,2,.5,0,5.7,-1).rotation.y=PI;
+for(const s of[-1,1]){cyl(body,.32,.42,1.5,gun,s*.65,6.3,-1.45).rotation.x=-.35;cyl(body,.24,.24,.05,amber,s*.65,7.01,-1.71).rotation.x=-.35;}
+
+// Head
+const head=group(body,0,7.65,.25);
+cyl(body,.35,.5,.45,gun,0,7.3,.2);
+ball(head,.58,bronze);
+box(head,1.1,.42,.55,gun,0,0,.33);
+const visor=tor(head,.5,.07,cyan,0,.14,.24); visor.geometry.dispose();
+visor.geometry=new THREE.TorusGeometry(.5,.065,14,40,PI*.62); visor.rotation.set(PI/2,0,PI*.19);
+for(const s of[-1,1]){cyl(head,.22,.22,.2,bronze,s*.62,0,.15).rotation.z=PI/2;bolt(head,s*.45,-.12,.62);}
+cyl(head,.03,.03,.9,gun,.8,.45,0,8); ball(head,.06,amber,.8,.93,0);
+
+// Top cannon
+const can=group(body,1.6,7.55,.2);
+box(can,.75,.6,1,gun); plate(can,.6,.45,.2,0,0,.52);
+for(const [r,l,z] of[[.17,1.2,1.1],[.12,.8,1.9]])cyl(can,r,r,l,gun,0,.12,z).rotation.x=PI/2;
+tor(can,.15,.05,bronze,0,.12,2.3); cyl(can,.09,.09,.02,rubber,0,.12,2.31).rotation.x=PI/2;
+
+// Shoulder launcher and missiles
+function missile(p,x,y,z){
+  const g=group(p,x,y,z);
+  cyl(g,.23,.23,2,white);
+  add(g,new THREE.LatheGeometry([[.23,0],[.2,.25],[.13,.52],[.001,.8]].map(a=>new THREE.Vector2(...a)),40),white,0,1,0);
+  for(const [py,m] of[[.75,rubber],[-.3,amber],[-.95,gun]])band(g,.235,py,m);
+  for(let i=0;i<4;i++){const f=group(g);f.rotation.y=i*PI/2;box(f,.42,.5,.04,white,.4,-.75,0);}
+  return g;
+}
+const m1=missile(body,-1.65,7.7,.55); m1.rotation.x=1.85; m1.scale.y=1.35;
+tor(body,.38,.14,bronze,-1.65,7.75,.35).rotation.x=.28;
+// Left stand pipe
+const pipe=group(body,-2.45,5.35,.75);
+cyl(pipe,.3,.3,3.3,bronze); ball(pipe,.3,bronze,0,1.65,0);
+for(const y of[-1.55,-.7,.3,1.3])band(pipe,.31,y);
+
+// Wing outriggers with spiked pods
+for(const s of[-1,1]){
+  box(body,2.4,.75,.5,bronze,s*3,5.5,-.35);
+  box(body,2.5,.3,.7,gun,s*3,6,-.5);
+  for(let i=0;i<4;i++)bolt(body,s*(2.3+i*.45),5.5,-.07);
+  piston(body,[s*2,4.7,-.4],[s*3.8,5.2,-.35]);
+  const p=group(body,s*4.2,5.55,-.2); p.rotation.z=-s*.08;
+  cyl(p,.45,.52,2.5,bronze);
+  for(const y of[-1.2,-.4,.7,1.22])band(p,.5,y);
+  add(p,new THREE.ConeGeometry(.42,1.7,40),bronze,0,2.1,0);
+  cyl(p,.36,.3,.25,rubber,0,-1.35,0);
+}
+
+// Rotary rocket drum on the mech's left arm
+const drum=group(body,2.75,4.9,.85), rotor=group(drum);
+cyl(rotor,.72,.72,1,bronze); for(const y of[-.5,0,.5])band(rotor,.74,y);
+ball(rotor,.68,bronze,0,1.35,0);
+cyl(rotor,.55,.55,1,gun,0,.85,0); cyl(rotor,.3,.3,2,gun,0,-1,0);
+for(let i=0;i<20;i++){
+  const a=i/20*PI*2,x=Math.cos(a),z=Math.sin(a);
+  cyl(rotor,.085,.085,.8,bronze,x*.66,.9,z*.66,12);
+  add(rotor,new THREE.ConeGeometry(.085,.22,12),chrome,x*.66,1.41,z*.66);
+  cyl(rotor,.1,.1,1.6,dark,x*.62,-1.3,z*.62,12);
+  cyl(rotor,.065,.065,.03,rubber,x*.62,-2.11,z*.62,12);
+  bolt(rotor,x*.72,.25,z*.72);
+}
+band(rotor,.66,-1.9);
+
+// Hips and legs
+box(body,1.7,.7,1.1,dark,0,3.65,0);
+cyl(body,.55,.55,2.2,gun,0,3.4,0).rotation.z=PI/2;
+const legs=[-1,1].map(s=>{
+  const hip=group(mech,s*.95,3.4,0);
+  plate(hip,.85,1.35,.85,0,-.6,.05,3);
+  const knee=group(hip,0,-1.4,0);
+  cyl(knee,.36,.36,1,gun).rotation.z=PI/2; cyl(knee,.17,.17,1.08,chrome).rotation.z=PI/2;
+  plate(knee,.55,.55,.3,0,0,.45);
+  box(knee,.45,.7,.5,gun,0,-.5,0);
+  plate(knee,.9,1.15,.95,0,-1.1,.05,3);
+  piston(knee,[0,-.05,-.55],[0,-1.4,-.65]);
+  box(knee,1.15,.4,1.6,bronze,0,-1.8,.25);
+  box(knee,1.2,.14,1.68,rubber,0,-2.02,.25);
+  for(const t of[-1,0,1])box(knee,.3,.25,.35,gun,t*.38,-1.88,1.15);
+  return {hip,knee,s};
+});
+
+// Hangar pad and lights
+const floor=add(S,new THREE.CircleGeometry(30,64),metal(0x30343c,.75,.6),0,-.02,0);
+floor.rotation.x=-PI/2;
+for(const [r,m] of[[5.2,amber],[6,gun]]){const t=tor(S,r,.04,m,0,0,0);t.rotation.x=PI/2;}
+const sun=new THREE.DirectionalLight(0xffe2bb,3);
+sun.position.set(8,16,10); sun.castShadow=true; sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera,{left:-10,right:10,top:12,bottom:-10});
+sun.shadow.bias=-.0004; sun.shadow.normalBias=.02;
+const rim=new THREE.DirectionalLight(0x6fb4ff,2.5); rim.position.set(-10,8,-10);
+S.add(sun,rim,new THREE.HemisphereLight(0xbfd4ff,0x30251a,.6));
+
+const fx=new EffectComposer(R);
+fx.addPass(new RenderPass(S,C));
+fx.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),.45,.4,.95));
+fx.addPass(new OutputPass());
+
+const on={spin:false,walk:false,turn:true,fly:false,shoot:false,shield:false,dance:false,sleep:false};
+for(const k in on){const el=document.getElementById(k);el.onclick=()=>{on[k]=!on[k];el.setAttribute('aria-pressed',on[k]);O.autoRotate=on.turn;};}
+let jumpT=-1,reload=0;
+document.getElementById('jump').onclick=()=>{if(jumpT<0&&!on.fly)jumpT=0;};
+
+// Shield, shockwave and core laser
+let slamT=-1,whirlT=-1,laserT=-1,shockT=-1,dance=0,down=0,shield=0;
+const once=(id,fn)=>document.getElementById(id).onclick=fn;
+once('slam',()=>{if(slamT<0&&jumpT<0&&!on.fly)slamT=0;});
+once('whirl',()=>{if(whirlT<0)whirlT=0;});
+once('laser',()=>{if(laserT<0)laserT=0;});
+const dome=new THREE.Mesh(new THREE.IcosahedronGeometry(6,3),new THREE.MeshBasicMaterial({color:0x35c8ff,wireframe:true,transparent:true,opacity:0,blending:THREE.AdditiveBlending,depthWrite:false}));
+dome.position.y=4.5; mech.add(dome);
+const shock=new THREE.Mesh(new THREE.TorusGeometry(1,.06,8,80),new THREE.MeshBasicMaterial({color:0xffb040,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false}));
+shock.rotation.x=PI/2; shock.position.y=.15; shock.visible=false; S.add(shock);
+const orb=add(body,new THREE.SphereGeometry(.5,24,16),glow(0x40e0ff,4),0,5.45,1.45);
+const beam=group(body,0,5.45,1.45);
+for(const [r,c,o] of[[.45,0x1898ff,.55],[.17,0xeaffff,1]]){
+  const b=new THREE.Mesh(new THREE.CylinderGeometry(r,r,30,20,1,true),new THREE.MeshBasicMaterial({color:c,transparent:true,opacity:o,blending:THREE.AdditiveBlending,depthWrite:false}));
+  b.rotation.x=PI/2; b.position.z=15; beam.add(b);
+}
+orb.visible=beam.visible=false;
+
+// Thruster flames under the back exhausts and both feet
+const flameMat=(c,o)=>new THREE.MeshBasicMaterial({color:c,transparent:true,opacity:o,blending:THREE.AdditiveBlending,depthWrite:false});
+const outer=flameMat(0xff6a10,.75), inner=flameMat(0xbfe8ff,.95), flames=[];
+function flame(p,x,y,z){
+  const g=group(p,x,y,z);
+  for(const [r,l,m] of[[.3,1.8,outer],[.15,1,inner]]){
+    const f=new THREE.Mesh(new THREE.ConeGeometry(r,l,20,1,true),m);
+    f.rotation.x=PI; f.position.y=-l/2; g.add(f);
+  }
+  g.visible=false; flames.push(g);
+}
+for(const x of[-.65,.65])flame(body,x,5.3,-1.3);
+for(const {knee} of legs)flame(knee,0,-2.1,0);
+
+// Projectiles and muzzle flashes
+const shots=[], tracerGeo=new THREE.CylinderGeometry(.06,.06,1.1,8), tracerMat=glow(0xffa630,5);
+const flash=(p,y,z)=>{const m=new THREE.Mesh(new THREE.IcosahedronGeometry(.3,0),flameMat(0xffd070,.95));m.position.set(0,y,z);m.visible=false;p.add(m);return m;};
+const canFlash=flash(can,.12,2.55), drumFlash=flash(drum,-2.4,0);
+const light=new THREE.PointLight(0xffa040,0,12); S.add(light);
+function launch(obj,vel,life){S.add(obj);shots.push({obj,vel,life});}
+function tracer(from){
+  const m=new THREE.Mesh(tracerGeo,tracerMat);
+  from.getWorldPosition(m.position); light.position.copy(m.position);
+  const d=V((Math.random()-.5)*.04,(Math.random()-.5)*.04,1).normalize().applyQuaternion(mech.quaternion);
+  m.quaternion.setFromUnitVectors(V(0,1,0),d);
+  launch(m,d.multiplyScalar(38),1);
+}
+document.getElementById('rocket').onclick=()=>{
+  if(reload>0)return;
+  const m=m1.clone();
+  m1.getWorldPosition(m.position); m1.getWorldQuaternion(m.quaternion);
+  const f=new THREE.Mesh(new THREE.ConeGeometry(.2,1.6,16,1,true),outer);
+  f.rotation.x=PI; f.position.y=-1.8; m.add(f);
+  launch(m,V(0,1,0).applyQuaternion(m.quaternion).multiplyScalar(16),2.5);
+  m1.visible=false; reload=1.5;
+};
+
+addEventListener('resize',()=>{frame();R.setSize(innerWidth,innerHeight);fx.setSize(innerWidth,innerHeight);});
+const clock=new THREE.Clock(); let t=0,speed=0,walk=0,air=0,aim=0,next=0,side=0;
+R.setAnimationLoop(()=>{
+  const dt=Math.min(clock.getDelta(),.05); t+=dt;
+  speed+=((on.spin||on.shoot?18:0)-speed)*dt*3; rotor.rotation.y+=speed*dt;
+  walk+=((on.walk&&!on.fly&&jumpT<0?1:0)-walk)*dt*4;
+  air+=((on.fly?1:0)-air)*dt*2;
+  aim+=((on.shoot?1:0)-aim)*dt*5;
+
+  // Jump: crouch, leap, land
+  let bend=0,hop=0;
+  if(jumpT>=0){
+    jumpT+=dt;
+    if(jumpT<.3)bend=Math.sin(jumpT/.3*PI/2)*.6;
+    else if(jumpT<1.3){const k=jumpT-.3;hop=14*k*(1-k);bend=.6*Math.max(0,1-k*6);}
+    else if(jumpT<1.75)bend=Math.sin((jumpT-1.3)/.45*PI)*.55;
+    else jumpT=-1;
+  }
+
+  // Ground slam
+  if(slamT>=0){
+    const before=slamT; slamT+=dt;
+    if(slamT<.35)bend=Math.sin(slamT/.35*PI/2)*.7;
+    else if(slamT<1.25){const k=(slamT-.35)/.9;hop=5.5*(k<.65?Math.sin(k/.65*PI/2):1-((k-.65)/.35)**2);}
+    else if(slamT<2)bend=.75*Math.cos((slamT-1.25)/.75*PI/2);
+    else slamT=-1;
+    if(before<1.25&&slamT>=1.25)shockT=0;
+  }
+  shock.visible=shockT>=0;
+  if(shockT>=0){shockT+=dt;shock.scale.setScalar(1+shockT*16);shock.material.opacity=Math.max(0,1-shockT);if(shockT>1)shockT=-1;}
+  dance+=((on.dance&&!on.sleep?1:0)-dance)*dt*4;
+  down+=((on.sleep&&!on.fly?1:0)-down)*dt*2;
+  bend+=Math.abs(Math.sin(t*5))*.35*dance+down*.75;
+
+  const y=hop+air*(3.2+Math.sin(t*2)*.25), dy=y-mech.position.y;
+  mech.position.y=y; O.target.y+=dy*.8; C.position.y+=dy*.8;
+
+  for(const {hip,knee,s} of legs){
+    const p=Math.sin(t*4)*s, lift=Math.max(0,-Math.cos(t*4)*s);
+    hip.rotation.x=p*.3*walk-bend+air*.25*(1-bend);
+    knee.rotation.x=lift*.5*walk+bend*2+air*(.45+Math.sin(t*2+s)*.08);
+    hip.position.y=3.4+lift*.12*walk-(1-Math.cos(bend))*2.6;
+  }
+  const kick=on.shoot?Math.random():0;
+  body.position.set(0,Math.sin(t*1.6)*.04+Math.abs(Math.sin(t*4))*.1*walk-(1-Math.cos(bend))*2.6,-kick*.05);
+  body.rotation.x=air*.1+bend*.15;
+  head.rotation.y=Math.sin(t*.7)*.3*(1-aim)*(1-down)+Math.sin(t*5)*.5*dance;
+  head.rotation.x=down*.55;
+  let turn=Math.sin(t*2.5)*.55*dance;
+  if(whirlT>=0){whirlT+=dt;const k=Math.min(whirlT/1.4,1);turn+=k*k*(3-2*k)*PI*4;if(k===1)whirlT=-1;}
+  mech.rotation.set(0,turn,Math.sin(t*5)*.09*dance);
+  cyan.emissiveIntensity=(3+Math.sin(t*3)*.6)*(1-down*.95);
+
+  const thrust=on.fly||(hop>0&&jumpT<.85);
+  for(const f of flames){f.visible=thrust;f.scale.set(1,.8+Math.random()*.45,1);}
+
+  shield+=((on.shield?1:0)-shield)*dt*5;
+  dome.visible=shield>.02; dome.material.opacity=shield*(.22+Math.sin(t*8)*.06); dome.rotation.y=t*.5;
+  if(laserT>=0){
+    laserT+=dt;
+    orb.visible=laserT<2; beam.visible=laserT>.7&&laserT<2;
+    orb.scale.setScalar(Math.min(laserT/.7,1)*(1+Math.random()*.2));
+    beam.scale.set(1+Math.random()*.25,1+Math.random()*.25,1);
+    if(laserT>=2)laserT=-1;
+  }
+
+  // Weapons
+  drum.rotation.x=-PI/2*aim; drum.position.z=.85+aim*1.1;
+  can.position.z=.2-kick*.18;
+  next-=dt;
+  const firing=on.shoot&&aim>.85, pulse=firing&&next<=0;
+  if(pulse){next=.08;side^=1;tracer(side?canFlash:drumFlash);}
+  for(const f of[canFlash,drumFlash]){f.visible=firing&&Math.random()>.35;f.rotation.set(t*31,t*47,0);f.scale.setScalar(.6+Math.random());}
+  light.intensity=pulse?40:light.intensity*.7;
+  reload-=dt; if(reload<=0)m1.visible=true;
+  for(let i=shots.length-1;i>=0;i--){
+    const q=shots[i]; q.life-=dt; q.obj.position.addScaledVector(q.vel,dt);
+    if(q.life<=0){S.remove(q.obj);shots.splice(i,1);}
+  }
+  O.update(); fx.render();
+});
+</script>
+</body>
+</html>

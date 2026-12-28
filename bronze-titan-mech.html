@@ -14,7 +14,7 @@ button[aria-pressed=true]{background:#c29a55;color:#171a20}
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
 <body>
-<nav><button id="slam">Ground slam</button><button id="whirl">Spin attack</button><button id="laser">Core laser</button><button id="shield" aria-pressed="false">Shield</button><button id="dance" aria-pressed="false">Dance</button><button id="sleep" aria-pressed="false">Power down</button><button id="jump">Jump</button><button id="fly" aria-pressed="false">Fly</button><button id="shoot" aria-pressed="false">Shoot</button><button id="rocket">Fire missile</button><button id="spin" aria-pressed="false">Spin gun</button><button id="walk" aria-pressed="false">March</button><button id="turn" aria-pressed="true">Auto rotate</button></nav>
+<nav><button id="slam">Ground slam</button><button id="whirl">Spin attack</button><button id="laser">Core laser</button><button id="shield" aria-pressed="false">Shield</button><button id="dance" aria-pressed="false">Dance</button><button id="sleep" aria-pressed="false">Power down</button><button id="jump">Jump</button><button id="fly" aria-pressed="false">Fly</button><button id="shoot" aria-pressed="false">Shoot</button><button id="grenade">Fire grenade</button><button id="rocket">Fire missile</button><button id="spin" aria-pressed="false">Spin gun</button><button id="walk" aria-pressed="false">March</button><button id="turn" aria-pressed="true">Auto rotate</button></nav>
 <script type="module">
 let ac, out, noise;
 function init() {
@@ -71,6 +71,8 @@ const loops = {
   shield: [500,  () => { tone('sine', 330, 350, 0.6, 0.12); tone('sine', 495, 515, 0.6, 0.08); }]
 };
 const timers = {}, ready = {};
+addEventListener('mech-thump', () => { if (ac) { tone('sine', 170, 45, 0.25, 0.6); burst(700, 0.15, 0.5); } });
+addEventListener('mech-boom', () => { if (ac) { tone('sine', 100, 25, 0.8, 0.7); burst(450, 0.7, 0.9); } });
 
 document.querySelectorAll('nav button').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -247,10 +249,17 @@ function missile(p,x,y,z){
 }
 const m1=missile(body,-1.65,7.7,.55); m1.rotation.x=1.85; m1.scale.y=1.35;
 tor(body,.38,.14,bronze,-1.65,7.75,.35).rotation.x=.28;
-// Left stand pipe
-const pipe=group(body,-2.45,5.35,.75);
-cyl(pipe,.3,.3,3.3,bronze); ball(pipe,.3,bronze,0,1.65,0);
-for(const y of[-1.55,-.7,.3,1.3])band(pipe,.31,y);
+// Grenade launcher on the other arm
+const gl=group(body,-2.75,4.9,.85), cylinder=group(gl);
+cyl(gl,.38,.38,.9,gun,0,.85,0); ball(gl,.45,bronze,0,1.3,0);
+cyl(cylinder,.68,.68,1.2,bronze); for(const y of[-.6,0,.6])band(cylinder,.7,y);
+for(let i=0;i<6;i++){
+  const a=i/6*PI*2,x=Math.cos(a)*.38,z=Math.sin(a)*.38;
+  cyl(cylinder,.2,.2,.04,rubber,x,-.62,z,16);
+  bolt(cylinder,Math.cos(a)*.68,.3,Math.sin(a)*.68);
+}
+cyl(gl,.36,.36,1.5,gun,0,-1.25,0); cyl(gl,.27,.27,.05,rubber,0,-2.01,0);
+for(const y of[-1.1,-1.9])band(gl,.39,y,bronze);
 
 // Wing outriggers with spiked pods
 for(const s of[-1,1]){
@@ -356,6 +365,23 @@ const shots=[], tracerGeo=new THREE.CylinderGeometry(.06,.06,1.1,8), tracerMat=g
 const flash=(p,y,z)=>{const m=new THREE.Mesh(new THREE.IcosahedronGeometry(.3,0),flameMat(0xffd070,.95));m.position.set(0,y,z);m.visible=false;p.add(m);return m;};
 const canFlash=flash(can,.12,2.55), drumFlash=flash(drum,-2.4,0);
 const light=new THREE.PointLight(0xffa040,0,12); S.add(light);
+const glFlash=flash(gl,-2.3,0);
+const booms=[], nadeGeo=new THREE.SphereGeometry(.24,16,12), nadeMat=glow(0x7dff6a,2.5);
+let gAim=0, gNext=0, gQueued=false, gSpin=0;
+document.getElementById('grenade').onclick=()=>{gQueued=true;};
+function lob(){
+  const m=new THREE.Mesh(nadeGeo,nadeMat);
+  glFlash.getWorldPosition(m.position);
+  const v=V((Math.random()-.5)*.08,.28,1).normalize().applyQuaternion(mech.quaternion).multiplyScalar(17);
+  S.add(m); shots.push({obj:m,vel:v,life:4,nade:true});
+  gSpin+=PI/3;
+  dispatchEvent(new Event('mech-thump'));
+}
+function explode(p){
+  const m=new THREE.Mesh(new THREE.IcosahedronGeometry(1,2),flameMat(0xff7a18,.9));
+  m.position.set(p.x,Math.max(p.y,.4),p.z); S.add(m); booms.push({m,t:0});
+  dispatchEvent(new Event('mech-boom'));
+}
 function launch(obj,vel,life){S.add(obj);shots.push({obj,vel,life});}
 function tracer(from){
   const m=new THREE.Mesh(tracerGeo,tracerMat);
@@ -448,10 +474,23 @@ R.setAnimationLoop(()=>{
   if(pulse){next=.08;side^=1;tracer(side?canFlash:drumFlash);}
   for(const f of[canFlash,drumFlash]){f.visible=firing&&Math.random()>.35;f.rotation.set(t*31,t*47,0);f.scale.setScalar(.6+Math.random());}
   light.intensity=pulse?40:light.intensity*.7;
+  // Grenade arm: raises, then lobs
+  const gWant=on.shoot||gQueued||gNext>0;
+  gAim+=((gWant?1:0)-gAim)*dt*5;
+  gl.rotation.x=-PI/2*gAim; gl.position.z=.85+gAim*1.1-Math.max(0,gNext-.4)*.8;
+  cylinder.rotation.y+=(gSpin-cylinder.rotation.y)*dt*10;
+  gNext-=dt;
+  if((on.shoot||gQueued)&&gAim>.85&&gNext<=0){lob();gQueued=false;gNext=.7;}
+  glFlash.visible=gNext>.62;
+  for(let i=booms.length-1;i>=0;i--){
+    const e=booms[i]; e.t+=dt; e.m.scale.setScalar(.3+e.t*5); e.m.material.opacity=Math.max(0,.9-e.t*1.8);
+    if(e.t>.5){S.remove(e.m);e.m.geometry.dispose();e.m.material.dispose();booms.splice(i,1);}
+  }
   reload-=dt; if(reload<=0)m1.visible=true;
   for(let i=shots.length-1;i>=0;i--){
-    const q=shots[i]; q.life-=dt; q.obj.position.addScaledVector(q.vel,dt);
-    if(q.life<=0){S.remove(q.obj);shots.splice(i,1);}
+    const q=shots[i]; q.life-=dt; if(q.nade)q.vel.y-=18*dt; q.obj.position.addScaledVector(q.vel,dt);
+    const hit=q.nade&&q.obj.position.y<=.25;
+    if(q.life<=0||hit){if(q.nade)explode(q.obj.position);S.remove(q.obj);shots.splice(i,1);}
   }
   O.update(); fx.render();
 });

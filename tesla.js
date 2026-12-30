@@ -74,7 +74,7 @@ const roughnessMap2 = textureLoader53.load('https://encrypted-tbn0.gstatic.com/i
   TESLA.add(c91);
 //carbase and cargeometry
   const seatGeometry = new THREE.BoxGeometry(2.5, 1, 1);
-  const texture123 = textureLoader3.load('Silvermetal.jpg');
+  const texture123 = textureLoader3.load('https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRy3_7x6ZAOfugtZuCe4lVVQZRZ_8LFAgrYug&s');
    const texture12 = textureLoader3.load('https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRKLCtE4LvxFHn9GtgjXAtfWWFcH13NsTJLC9Bq0qjl0_mclYwqhSWj9J5V&s=10');
    const seatMaterial = new THREE.MeshStandardMaterial({ map:texture123,metalnessMap:texture123,roughness:0.0,envMap:scene.environment});
    const seatMaterial1 = new THREE.MeshStandardMaterial({ color:0x000000,metalnessMap:metalnessMap2,roughnessMap:metalnessMap2,envMap:scene.environment});
